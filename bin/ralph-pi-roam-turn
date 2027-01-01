@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Ralph Orchestrator's custom backend: one iteration is one Pi Roam agent turn.
+
+Ralph runs this with the iteration's prompt on stdin (cli.prompt_mode: "stdin") and reads what it prints on stdout as
+the iteration's output. It posts the prompt to the Pi Roam plugin `mobrienv.ralph`'s route
+`POST /x/mobrienv.ralph/turn`, which places it in a session as the server and answers the agent's final text.
+
+Arguments: `--session <id>` (or RALPH_PI_ROAM_SESSION), `--url <origin>` (or RALPH_PI_ROAM_URL, default
+http://127.0.0.1:8799, the default Pi's port), `--timeout <seconds>` (or RALPH_PI_ROAM_TIMEOUT, default 600).
+
+While it waits it writes a heartbeat line to stderr every 10 seconds, so a runner that kills a silent child does not
+kill a turn that is still working. Nothing but the agent's text goes to stdout. Exit 0: the text is on stdout. Exit 1:
+the turn failed or timed out (why on stderr). Exit 2: no session, or an empty prompt.
+"""
+
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+TURN_PATH = "/x/mobrienv.ralph/turn"
+HEARTBEAT_SECONDS = 10.0
+
+
+def heartbeat(stop: threading.Event, started: float) -> None:
+    while not stop.wait(HEARTBEAT_SECONDS):
+        print(f"ralph-pi-roam-turn: waiting for the agent ({time.time() - started:.0f}s)", file=sys.stderr, flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(add_help=True)
+    parser.add_argument("--session", default=os.environ.get("RALPH_PI_ROAM_SESSION"))
+    parser.add_argument("--url", default=os.environ.get("RALPH_PI_ROAM_URL", "http://127.0.0.1:8799"))
+    parser.add_argument("--timeout", type=float, default=float(os.environ.get("RALPH_PI_ROAM_TIMEOUT", "600")))
+    args = parser.parse_args()
+
+    if not args.session:
+        print("ralph-pi-roam-turn: no session (--session or RALPH_PI_ROAM_SESSION)", file=sys.stderr)
+        return 2
+    text = sys.stdin.read()
+    if not text.strip():
+        print("ralph-pi-roam-turn: the prompt on stdin is empty", file=sys.stderr)
+        return 2
+
+    body = json.dumps({"session": args.session, "text": text, "timeoutMs": int(args.timeout * 1000)}).encode("utf-8")
+    request = urllib.request.Request(
+        args.url.rstrip("/") + TURN_PATH,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    started = time.time()
+    stop = threading.Event()
+    ticker = threading.Thread(target=heartbeat, args=(stop, started), daemon=True)
+    ticker.start()
+    try:
+        with urllib.request.urlopen(request, timeout=args.timeout + 30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace").strip()[:800]
+        print(f"ralph-pi-roam-turn: HTTP {error.code}: {detail}", file=sys.stderr)
+        return 1
+    except Exception as error:  # noqa: BLE001 - any failure here is the same: no turn
+        print(f"ralph-pi-roam-turn: {error}", file=sys.stderr)
+        return 1
+    finally:
+        stop.set()
+
+    if not payload.get("ok"):
+        print(f"ralph-pi-roam-turn: {payload.get('error', 'failed')}: {payload.get('detail', '')}".strip(), file=sys.stderr)
+        return 1
+    answer = payload.get("text", "")
+    sys.stdout.write(answer)
+    if not answer.endswith("\n"):
+        sys.stdout.write("\n")
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,59 @@
+# Ralph Bridge
+
+Ralph Orchestrator runs on Pi Roam's agent loop. Ralph stays the orchestrator — its loop, hats, events, presets and
+scratchpad are untouched — and every iteration it runs is one turn of a Pi Roam session's agent: Pi Roam's model
+choice (its routing and effort), its tools, its history.
+
+## What it adds
+
+- **One route** (`POST /x/mobrienv.ralph/turn`, `mobrienv.ralph`): takes a session id, one iteration's text and a
+  timeout; places the text in that session as the server (the sessions plugin's `SessionControl.send`, authored by this
+  plugin) and answers the agent's final text (`SessionControl.answer`), or 504 when the turn did not end with one
+  inside its timeout. `public` (a local script carries no sign-in), loopback peers only, body at most 4 MiB, text at
+  most 1,000,000 characters, timeout 1 s .. 1 h (10 minutes by default).
+- **The wrapper** (`bin/ralph-pi-roam-turn`): ralph's `custom` backend. Reads the iteration's prompt on stdin, posts it
+  to the route, prints the agent's text on stdout (exit 0), and a reason on stderr (exit 1) when the turn failed or
+  timed out. A heartbeat line goes to stderr every 10 s while it waits, so a runner's inactivity timeout does not kill a
+  turn that is still working.
+
+## Use it
+
+```yaml
+# ralph.yml
+cli:
+  backend: "custom"
+  command: "/home/mobrienv/Projects/pi-roam-ralph/bin/ralph-pi-roam-turn"
+  prompt_mode: "stdin"
+  args: ["--session", "<the Pi Roam session's id>"]
+```
+
+The session is explicit: ralph's `cli.args` names it (`--session <id>`), or `RALPH_PI_ROAM_SESSION` does in the
+environment. `RALPH_PI_ROAM_URL` (default `http://127.0.0.1:8799`, the default Pi's port) and
+`RALPH_PI_ROAM_TIMEOUT` (seconds, default 600) are the wrapper's other knobs.
+
+```sh
+ralph preflight -c ralph.yml
+ralph run -c ralph.yml
+```
+
+## Limits
+
+- `SessionControl.answer` carries no token counts or cost: ralph's custom backend is text output, so ralph's own
+  iteration summary reports no tokens for these runs. The session's spend is Pi Roam's (`SessionSpend`), not this
+  route's answer.
+- One turn at a time per call: the route waits for the answer inside its timeout; a second turn is a second request.
+- The route is reachable by any loopback process while the plugin is on: it takes no sign-in, so keep the Pi's server on
+  `127.0.0.1` (its default) or put your own proxy in front of it.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run format
+npm run check
+npm test
+```
+
+`npm test` starts Pi Roam's test server with this plugin, a session's worker and the faux model provider: the route is
+called over real HTTP on the test server's port, the session's agent answers from the scripted model steps, and the
+route answers that text.

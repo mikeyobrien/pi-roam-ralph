@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "mobrienv.ralph",
+	"version": "0.1.0",
+	"title": "Ralph Bridge",
+	"description": "One HTTP route that runs one Pi Roam agent turn in a session, for Ralph Orchestrator's custom backend."
+}
