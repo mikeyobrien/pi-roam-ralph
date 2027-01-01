@@ -21,9 +21,21 @@ import {
 	SessionId,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
-import { Http, type HttpRequest, type HttpResponse, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import {
+	Http,
+	type HttpRequest,
+	type HttpResponse,
+	ServerRuntime,
+	thingServer,
+} from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	FactoryFolder as FactoryFolderSchema,
+	FactoryProjection as FactoryProjectionSchema,
+	RalphFactoryKind,
+} from "./contract.ts";
 import { ralphPlugin } from "./plugin.ts";
+import { emptyProjection, readFactory } from "./state.ts";
 
 /** The route's path: `/x/mobrienv.ralph/turn`. */
 export const TURN_PATH = ralphPlugin.route("turn");
@@ -182,7 +194,39 @@ async function oneTurn(
 	return { ok: false, error: "timeout", detail: `no final answer in ${turn.timeoutMs} ms` };
 }
 
+/** The folder a factory thing points at. */
+const FolderValue = ralphPlugin.thingValue(RalphFactoryKind, "folder", {
+	version: 1,
+	schema: FactoryFolderSchema,
+	empty: "/",
+});
+
+/** What ralph wrote under that folder's `.ralph`, read-only. */
+const ProjectionValue = ralphPlugin.thingValue(RalphFactoryKind, "projection", {
+	version: 1,
+	schema: FactoryProjectionSchema,
+	empty: emptyProjection("/"),
+});
+
 export default defineFacet((host) => {
+	// The factory overlay's state: a folder, and what its `.ralph` files say now. Nothing here writes to ralph's files.
+	thingServer(host, RalphFactoryKind, {
+		values: [FolderValue, ProjectionValue],
+		implement: ({ thing, self }) => {
+			const folder = FolderValue.at(self, thing);
+			const projection = ProjectionValue.at(self, thing);
+			return {
+				folder: () => folder.value,
+				projection: () => projection.value,
+				// A read: the folder's `.ralph` files again, into the projection the view draws.
+				refresh: (ctx) => projection.update(() => readFactory(folder.value.value), ctx),
+			};
+		},
+		making: async ({ thing, input }, ctx) => {
+			await FolderValue.start(thing, input.folder, ctx);
+			await ProjectionValue.start(thing, readFactory(input.folder), ctx);
+		},
+	});
 	contribute(host, ralphPlugin.id("turn"), (self) => {
 		// The server's host, read at the call: the route places inputs as the server, which alone `SessionControl` admits.
 		const runtime = self.registry(ServerRuntime);

@@ -1,0 +1,7 @@
+event_loop:
+  max_iterations: 4
+  max_runtime_seconds: 600
+hats:
+  probe:
+  builder:
+  verifier:

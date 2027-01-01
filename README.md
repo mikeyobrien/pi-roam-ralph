@@ -36,6 +36,17 @@ ralph preflight -c ralph.yml
 ralph run -c ralph.yml
 ```
 
+## The factory overlay
+
+A **Ralph factory** thing (`mobrienv.ralph.factory`, a folder's configuration) points at a loop's folder and draws what
+ralph wrote there, read-only: the loop's status (running, completed, cancelled, failed, idle), its iteration and limits
+(`max_iterations`, `max_runtime_seconds` from `ralph.yml`), the hats named there and which one is working, the software
+factory's event chain (`factory.start` → `upgrade.needed`/`upgrade.passed` → `verify.ready` → `checks.green` →
+`review.passed` → `LOOP_COMPLETE`), the gate (passed, blocked, pending), the last iteration summaries and any blockers.
+The server reads `<folder>/.ralph`: `current-loop-id`, `current-events`, `events-<loop>.jsonl`, `loop.lock`,
+`history.jsonl`, `api/loop-state.json`; `Read again` reads the folder once more. Nothing in the plugin writes to ralph's
+state, starts or stops a loop.
+
 ## Limits
 
 - `SessionControl.answer` carries no token counts or cost: ralph's custom backend is text output, so ralph's own
@@ -54,6 +65,5 @@ npm run check
 npm test
 ```
 
-`npm test` starts Pi Roam's test server with this plugin, a session's worker and the faux model provider: the route is
-called over real HTTP on the test server's port, the session's agent answers from the scripted model steps, and the
-route answers that text.
+`npm test` covers the route (its checks and its refusals), the factory kind and the projection's read of ralph's files;
+`npm run test:page` draws the overlay in a page of a real browser over the committed fixture loop (`test/fixture-loop`).

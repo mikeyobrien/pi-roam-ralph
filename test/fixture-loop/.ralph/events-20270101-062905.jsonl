@@ -1,0 +1,7 @@
+{"ts":"2027-01-01T06:29:05.000Z","iteration":0,"hat":"probe","topic":"factory.start","payload":""}
+{"ts":"2027-01-01T06:29:06.000Z","iteration":0,"hat":"probe","topic":"upgrade.needed","payload":"missing AGENTS.md"}
+{"ts":"2027-01-01T06:29:42.000Z","iteration":1,"hat":"upgrader","topic":"iteration.summary","payload":"{\"backend\":\"custom\",\"duration_ms\":36886,\"input_tokens\":0,\"output_tokens\":0,\"cost_usd\":0}"}
+{"ts":"2027-01-01T06:29:50.000Z","iteration":2,"hat":"builder","topic":"verify.ready","payload":""}
+{"ts":"2027-01-01T06:29:51.000Z","iteration":2,"hat":"verify_gate","topic":"checks.green","payload":""}
+{"ts":"2027-01-01T06:30:08.000Z","iteration":3,"hat":"verifier","topic":"review.passed","payload":"ok"}
+{"ts":"2027-01-01T06:30:09.000Z","iteration":3,"hat":"verifier","topic":"LOOP_COMPLETE","payload":"done"}

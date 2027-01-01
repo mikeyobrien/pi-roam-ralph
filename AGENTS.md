@@ -30,6 +30,10 @@ npm test
   ralph iteration into one Pi Roam agent turn.
 - Changing `server.ts` needs `pi-roam apply` (a folder source is watched; edits are pending until applied).
 
+- `contract.ts` (the factory kind and its projection), `state.ts` (the read of `<folder>/.ralph`, read-only),
+  `web.tsx` (the overlay), `messages.ts` (its words, en and de), `test/state.test.ts` (the read),
+  `test/factory-kind.test.ts` (the kind) and `test/factory-view.test.tsx` (the page).
+
 ## Pitfalls
 
 - `pi-roam plugin check` needs Node 26.15.1 or newer; this machine's `/usr/bin/node` is older, so put Pi Roam's own node
@@ -37,6 +41,10 @@ npm test
   `/home/mobrienv/.local/share/pi/install/node/node-v26.15.1-esbuild-0.28.2-linux-arm64-atomic-8af50749802af8f85daf9e88/bin`.
 - Chord's build refuses an import of `@earendil-works/pi-roam/v1/sessions` when the app's `pi-roam` lies inside the
   plugin's own `node_modules` (a test's app), so the tests copy the plugin to a temp folder without `node_modules`.
+- The page tests need `node_modules` **outside** the plugin's folder: keep `node_modules` a symlink to a folder of
+  its own (here `~/.cache/pi-roam-ralph/node_modules`), or Chord's build refuses `@earendil-works/pi-roam/v1/sessions`
+  as inside the plugin's root. A test file is bundled for the browser, so it may not import `node:fs`: the page test
+  draws the committed fixture (`test/fixture-loop`) instead of making one.
 - `testHarness` is worker-side: the session's worker it links in-process is not the worker the server's
   `Session({session})` route reaches (the test server starts its own worker process, which answers an empty
   conversation). So the suite covers the peer check, the body check and the two refusals; the turn itself is proven
