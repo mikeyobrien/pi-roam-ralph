@@ -84,8 +84,16 @@ it("checks a turn part by part", () => {
 		session,
 		text: "do the thing",
 		timeoutMs: 600_000,
+		fresh: false,
+		iteration: undefined,
 	});
 	assert.equal(parseTurn({ session, text: "x", timeoutMs: 5_000 }).kind, "turn");
+	assert.deepEqual(parseTurn({ session, text: "x", fresh: true, iteration: 3 }), {
+		kind: "turn",
+		turn: { session, text: "x", timeoutMs: 600_000, fresh: true, iteration: 3 },
+	});
+	assert.equal(parseTurn({ session, text: "x", iteration: 0 }).kind, "bad");
+	assert.equal(parseTurn({ session, text: "x", iteration: 1.5 }).kind, "bad");
 	for (const body of [
 		null,
 		[],

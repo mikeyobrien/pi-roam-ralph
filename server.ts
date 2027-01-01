@@ -33,6 +33,7 @@ import {
 	FactoryFolder as FactoryFolderSchema,
 	FactoryProjection as FactoryProjectionSchema,
 	RalphFactoryKind,
+	RalphReset,
 } from "./contract.ts";
 import { ralphPlugin } from "./plugin.ts";
 import { emptyProjection, readFactory } from "./state.ts";
@@ -64,7 +65,15 @@ const POLL_MS = 500;
 const ANSWER_ENTRIES = 100;
 
 /** One turn's arguments, as the route checked them. */
-export type Turn = { readonly session: SessionId; readonly text: string; readonly timeoutMs: number };
+export type Turn = {
+	readonly session: SessionId;
+	readonly text: string;
+	readonly timeoutMs: number;
+	/** Whether the iteration starts from an empty model context: a `pi.reset` before its text, in the same session. */
+	readonly fresh: boolean;
+	/** The loop's iteration number, when the caller knows it: the reset's note reads `iteration N`. */
+	readonly iteration?: number;
+};
 
 /** What a turn answers: the agent's final text, or why there was none. */
 export type TurnAnswer =
@@ -86,7 +95,7 @@ export function parseTurn(
 	if (typeof body !== "object" || body === null || Array.isArray(body)) {
 		return { kind: "bad", why: "ralph: the body is one JSON object" };
 	}
-	const { session, text, timeoutMs } = body as Record<string, unknown>;
+	const { session, text, timeoutMs, fresh, iteration } = body as Record<string, unknown>;
 	if (typeof session !== "string" || session.length < 1 || session.length > SESSION_MAX_CHARS) {
 		return { kind: "bad", why: `ralph: session is a string of 1..${SESSION_MAX_CHARS} characters` };
 	}
@@ -108,7 +117,17 @@ export function parseTurn(
 		}
 		waited = timeoutMs;
 	}
-	return { kind: "turn", turn: { session: session as SessionId, text, timeoutMs: waited } };
+	let counted: number | undefined;
+	if (iteration !== undefined) {
+		if (typeof iteration !== "number" || !Number.isSafeInteger(iteration) || iteration < 1 || iteration > 1_000_000) {
+			return { kind: "bad", why: "ralph: iteration is 1..1000000" };
+		}
+		counted = iteration;
+	}
+	return {
+		kind: "turn",
+		turn: { session: session as SessionId, text, timeoutMs: waited, fresh: fresh === true, iteration: counted },
+	};
 }
 
 /** The wait between two looks at the conversation. */
@@ -130,18 +149,26 @@ async function turn(server: ServerHost, request: HttpRequest, ctx: Ctx): Promise
 	}
 	const parsed = parseTurn(await request.json(BODY_MAX_BYTES));
 	if (parsed.kind === "bad") return { kind: "error", status: 400, message: parsed.why };
-	const { session, text, timeoutMs } = parsed.turn;
+	const { session } = parsed.turn;
 	let answer: TurnAnswer;
 	try {
 		// One root scope for the whole turn: the reference to the session's control is released when the scope settles.
 		answer = await server.root(async (root): Promise<TurnAnswer> => {
 			let control: Reference<typeof SessionControl>;
+			let reset: Reference<typeof RalphReset> | undefined;
 			try {
 				control = await root.get(SessionControl, { session });
 			} catch (error) {
 				return { ok: false, error: "noSession", detail: error instanceof Error ? error.message : String(error) };
 			}
-			return oneTurn(control, { session, text, timeoutMs }, root);
+			if (parsed.turn.fresh) {
+				try {
+					reset = await root.get(RalphReset, { session });
+				} catch (error) {
+					return { ok: false, error: "refused", detail: error instanceof Error ? error.message : String(error) };
+				}
+			}
+			return oneTurn(control, parsed.turn, root, reset);
 		}, ctx);
 	} catch (error) {
 		return {
@@ -157,12 +184,14 @@ async function turn(server: ServerHost, request: HttpRequest, ctx: Ctx): Promise
 
 /**
  * Places `turn`'s text in its session and waits for the agent's final answer: the newest answer of the conversation
- * newer than the ones there were before the input, read while the conversation is idle.
+ * newer than the ones there were before the input, read while the conversation is idle. `fresh` clears the model's
+ * context first (one `pi.reset` entry), so this iteration reads as a new one in the same session's transcript.
  */
 async function oneTurn(
 	control: Reference<typeof SessionControl>,
 	turn: Turn,
 	ctx: Ctx<PiRoamPrincipal>,
+	reset: Reference<typeof RalphReset> | undefined,
 ): Promise<TurnAnswer> {
 	// The first read is the probe: a session the server does not have (or one whose work ended) has no answer to give.
 	let before: Awaited<ReturnType<typeof control.answer>>;
@@ -172,6 +201,14 @@ async function oneTurn(
 		return { ok: false, error: "noSession", detail: error instanceof Error ? error.message : String(error) };
 	}
 	const baseline = before.answers.reduce((newest, answer) => Math.max(newest, answer.at), 0);
+	if (turn.fresh && reset !== undefined) {
+		// Before the input, and in the same conversation: the reset is the iteration's new head, the text its first input.
+		try {
+			await reset.reset(turn.iteration === undefined ? {} : { iteration: turn.iteration }, ctx);
+		} catch (error) {
+			return { ok: false, error: "noSession", detail: error instanceof Error ? error.message : String(error) };
+		}
+	}
 	await control.send(
 		{
 			text: turn.text,

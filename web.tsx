@@ -2,7 +2,7 @@
 // event chain, the gate, the recent iteration summaries and any blockers — everything read from ralph's own files in
 // the loop's folder, read-only. Nothing here edits ralph's state; `Read again` only asks the server to read the folder
 // once more.
-import { Button, Card, Stack, Text } from "@earendil-works/elanor-react";
+import { Button, Card, Marker, Stack, Text } from "@earendil-works/elanor-react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import {
 	BoltIcon,
@@ -12,7 +12,15 @@ import {
 	useAction,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { type FactoryStatus, FactoryView, type GateState, RalphFactoryKind } from "./contract.ts";
+import { type EntryRendererProps, entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	type FactoryStatus,
+	FactoryView,
+	type GateState,
+	RalphFactoryKind,
+	RalphIteration,
+	type RalphIterationData,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** How long a span of milliseconds reads: `1m 3s`, `12s`, `0s`. */
@@ -136,7 +144,21 @@ function FactoryScreen({ held }: ThingViewProps<typeof RalphFactoryKind, ["folde
 	);
 }
 
+/** One iteration's start, as a marker in the session's transcript: `Iteration N`. */
+function IterationMarker({ entry }: EntryRendererProps<RalphIterationData>) {
+	return (
+		<Marker.Root data-transcript-marker="iteration" placement="center">
+			<Marker.Label>
+				<Text>{`Iteration ${entry.data.iteration}`}</Text>
+			</Marker.Label>
+		</Marker.Root>
+	);
+}
+
 export default defineFacet((_host, self) => {
+	// A reset this plugin writes is its own entry kind (`RalphIteration`), so its marker says what the loop did: the
+	// iteration it starts, not the transcript's fixed "New context" for a `pi.reset`.
+	entryRenderer(self, RalphIteration, IterationMarker);
 	thingPage(self, RalphFactoryKind, {
 		title: messages.message("kindTitle"),
 		icon: BoltIcon,

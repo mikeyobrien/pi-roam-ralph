@@ -7,14 +7,18 @@ import {
 	editor,
 	int,
 	method,
+	nul,
 	num,
 	obj,
 	oneOf,
 	opt,
 	participant,
+	Session,
+	SessionId,
 	str,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { ralphPlugin } from "./plugin.ts";
 
@@ -145,3 +149,37 @@ export const RalphFactoryKind = ralphPlugin.thing("factory", {
 
 /** One Ralph factory thing's id. */
 export type FactoryThingId = string;
+
+/**
+ * One iteration's start: the plugin's own entry kind, written as the conversation's new head (`head: "self"`), so the
+ * model's context begins there — a context reset in the session's own transcript, drawn by this plugin's renderer as
+ * "Iteration N". A `pi.reset` entry would do the same to the model, but the transcript draws every reset with its own
+ * fixed words ("New context"), with the note only behind the marker; this kind is the plugin's to draw.
+ */
+export const RalphIteration = ralphPlugin.entry<{ iteration: number }>("iteration");
+
+export type RalphIterationData = { readonly iteration: number };
+
+/**
+ * The bridge's own remote on a session's worker: a context reset, so one ralph iteration starts from an empty model
+ * context in the same session. The sessions plugin's `AgentConversation` reaches a conversation but exposes no reset
+ * (`compact` only); Durable's `Conversation.reset()` writes the `pi.reset` head marker. This is that one call, for the
+ * server alone, exactly as `SessionControl` is.
+ */
+export const RalphReset = ralphPlugin.remote("reset", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	methods: {
+		/**
+		 * Starts a new context in `conversation` (the session's main one when left out): one entry of this plugin's
+		 * `iteration` kind, carrying `iteration`, as the conversation's new head. No summary; nothing before it in the
+		 * model's context. `iteration` left out: the session's next, counted off the markers it already has.
+		 */
+		reset: method(
+			obj({ conversation: opt(ConversationKey), iteration: opt(int({ min: 1, max: 1_000_000 })) }),
+			nul(),
+		),
+	},
+});

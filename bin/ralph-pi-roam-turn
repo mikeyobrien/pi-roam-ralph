@@ -36,6 +36,18 @@ def main() -> int:
     parser.add_argument("--session", default=os.environ.get("RALPH_PI_ROAM_SESSION"))
     parser.add_argument("--url", default=os.environ.get("RALPH_PI_ROAM_URL", "http://127.0.0.1:8799"))
     parser.add_argument("--timeout", type=float, default=float(os.environ.get("RALPH_PI_ROAM_TIMEOUT", "600")))
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        default=os.environ.get("RALPH_PI_ROAM_FRESH", "") not in ("", "0", "false"),
+        help="clear the session's model context before this iteration (a pi.reset head marker)",
+    )
+    parser.add_argument(
+        "--iteration",
+        type=int,
+        default=None,
+        help="this iteration's number: the reset's note reads 'iteration N' (left out, the session counts its own resets)",
+    )
     args = parser.parse_args()
 
     if not args.session:
@@ -46,7 +58,10 @@ def main() -> int:
         print("ralph-pi-roam-turn: the prompt on stdin is empty", file=sys.stderr)
         return 2
 
-    body = json.dumps({"session": args.session, "text": text, "timeoutMs": int(args.timeout * 1000)}).encode("utf-8")
+    payload = {"session": args.session, "text": text, "timeoutMs": int(args.timeout * 1000), "fresh": args.fresh}
+    if args.iteration is not None:
+        payload["iteration"] = args.iteration
+    body = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
         args.url.rstrip("/") + TURN_PATH,
         data=body,
