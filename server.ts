@@ -11,10 +11,15 @@
 // it went to.
 
 import {
+	type Admit,
+	allow,
 	type Ctx,
 	checkValue,
+	constant,
 	contribute,
 	defineFacet,
+	deny,
+	type FacetHost,
 	type Host,
 	type PiRoamPrincipal,
 	type Reference,
@@ -22,24 +27,34 @@ import {
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
 import {
+	callerKey,
 	Http,
 	type HttpRequest,
 	type HttpResponse,
 	ServerRuntime,
+	SessionAccess,
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	FactoryFolder as FactoryFolderSchema,
 	FactoryProjection as FactoryProjectionSchema,
+	FactoryRead,
 	RalphFactoryKind,
 	RalphReset,
 } from "./contract.ts";
 import { ralphPlugin } from "./plugin.ts";
+import { prepareRun } from "./runs.ts";
 import { emptyProjection, readFactory } from "./state.ts";
 
 /** The route's path: `/x/mobrienv.ralph/turn`. */
 export const TURN_PATH = ralphPlugin.route("turn");
+
+/** The route's path: `/x/mobrienv.ralph/report`, the loop's word to the session that started it. */
+export const REPORT_PATH = ralphPlugin.route("report");
+
+/** The coordinator's route: `/x/mobrienv.ralph/run`, which prepares one worktree-per-run. */
+export const RUN_PATH = ralphPlugin.route("run");
 
 /** The author every input this route places carries: this plugin's name, and `ralph` as the sender. */
 export const TURN_AUTHOR = { kind: "plugin", plugin: ralphPlugin.name, name: "ralph" } as const;
@@ -135,6 +150,22 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * The hat a ralph iteration works under, from the prompt ralph wrote: its `## ACTIVE HAT` section names it on the next
+ * `###` line ("### Delta Invariant Author Instructions"). `undefined` for a prompt that names none (a core-only loop).
+ */
+export function hatOf(text: string): string | undefined {
+	const at = text.indexOf("## ACTIVE HAT");
+	if (at < 0) return undefined;
+	const named = /^###\s+(.+)$/m.exec(text.slice(at + "## ACTIVE HAT".length));
+	if (named === null) return undefined;
+	const hat = named[1]
+		.replace(/\s+Instructions$/, "")
+		.replace(/^Ralph$/, "")
+		.trim();
+	return hat.length === 0 || hat.length > 120 ? undefined : hat;
+}
+
 /** The server's host, as the route's work runs: it acts as the server, which alone `SessionControl` admits. */
 export type ServerHost = Pick<Host<PiRoamPrincipal>, "root">;
 
@@ -183,6 +214,49 @@ async function turn(server: ServerHost, request: HttpRequest, ctx: Ctx): Promise
 }
 
 /**
+ * The loop's word to the session that started it: an input placed there as this plugin, asking for the report summary.
+ * 400 for a body that is no report, 403 for a peer that is no loopback, 404 for a session the server does not have, 200
+ * once the input is placed. No answer is awaited: the launcher's own turn writes the report.
+ */
+async function report(server: ServerHost, request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
+	if (!loopbackPeer(request.remoteAddress)) {
+		return { kind: "error", status: 403, message: "ralph: loopback peers only" };
+	}
+	const body = await request.json(BODY_MAX_BYTES);
+	if (typeof body !== "object" || body === null || Array.isArray(body)) {
+		return { kind: "error", status: 400, message: "ralph: the body is one JSON object" };
+	}
+	const { session, text } = body as Record<string, unknown>;
+	if (typeof session !== "string" || session.length < 1 || session.length > SESSION_MAX_CHARS) {
+		return {
+			kind: "error",
+			status: 400,
+			message: `ralph: session is a string of 1..${SESSION_MAX_CHARS} characters`,
+		};
+	}
+	if (typeof text !== "string" || text.length < 1 || text.length > TEXT_MAX_CHARS) {
+		return { kind: "error", status: 400, message: "ralph: text is a non-empty string" };
+	}
+	try {
+		await server.root(async (root) => {
+			const control = await root.get(SessionControl, { session: session as SessionId });
+			await control.send(
+				{
+					text,
+					author: TURN_AUTHOR,
+					requestId: `ralph-report:${uuidv7()}`,
+					whenBusy: "followUp",
+				},
+				ctx,
+			);
+		}, ctx);
+	} catch {
+		return { kind: "error", status: 404, message: `ralph: no session ${session}` };
+	}
+	return { kind: "json", value: { ok: true } };
+}
+
+/**
  * Places `turn`'s text in its session and waits for the agent's final answer: the newest answer of the conversation
  * newer than the ones there were before the input, read while the conversation is idle. `fresh` clears the model's
  * context first (one `pi.reset` entry), so this iteration reads as a new one in the same session's transcript.
@@ -204,7 +278,14 @@ async function oneTurn(
 	if (turn.fresh && reset !== undefined) {
 		// Before the input, and in the same conversation: the reset is the iteration's new head, the text its first input.
 		try {
-			await reset.reset(turn.iteration === undefined ? {} : { iteration: turn.iteration }, ctx);
+			const hat = hatOf(turn.text);
+			await reset.reset(
+				{
+					...(turn.iteration === undefined ? {} : { iteration: turn.iteration }),
+					...(hat === undefined ? {} : { hat }),
+				},
+				ctx,
+			);
 		} catch (error) {
 			return { ok: false, error: "noSession", detail: error instanceof Error ? error.message : String(error) };
 		}
@@ -245,8 +326,97 @@ const ProjectionValue = ralphPlugin.thingValue(RalphFactoryKind, "projection", {
 	empty: emptyProjection("/"),
 });
 
+/** Serves `FactoryRead` on `host`: a session's folder, read once while followed and again at `refresh`. */
+export function serveFactoryRead(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(
+		FactoryRead,
+		({ folder }, _principal, _admitted, self) => {
+			// A read asked again: `refresh` moves the counter, so the followed projection is read anew.
+			const asked = self.writable(0);
+			return {
+				projection: self.follow(asked, async (_asked, _observer, _ctx) => ({
+					value: readFactory(folder),
+					detach: () => {},
+				})),
+				refresh: async () => {
+					asked.set(asked.value + 1);
+					return null;
+				},
+			};
+		},
+		{ admit: admitFactoryRead },
+	);
+}
+
+/** Whether `admitFactoryRead` lets `principal` in: the server, and a person let in on the session. */
+const FACTORY_READ_IN = allow({});
+const FACTORY_READ_OUT = deny("ralph: no access to this session");
+
+/** `FactoryRead`'s admission: the session's own people (its `SessionAccess` answer, live), and the server. */
+const admitFactoryRead: Admit<typeof FactoryRead, PiRoamPrincipal> = ({ session }, principal, self) => {
+	switch (principal.kind) {
+		case "server":
+			return constant(FACTORY_READ_IN);
+		case "worker":
+			return constant(FACTORY_READ_OUT);
+		case "person": {
+			const { answer } = self.get(SessionAccess, { session, callerKey: callerKey(principal) });
+			return self.derive([answer], ([given]) => (given === null ? FACTORY_READ_OUT : FACTORY_READ_IN));
+		}
+	}
+};
+
+/**
+ * Answers `request`: prepares one run — a fresh worktree on a fresh branch, its ralph.yml wired to the session the body
+ * names, and PROMPT.md — or refuses with why (400 for a body that is no request, 403 for a peer that is no loopback, 409
+ * for a folder that cannot take a run: a live loop, a path under `.worktrees`, a name already taken).
+ */
+async function run(request: HttpRequest): Promise<HttpResponse> {
+	if (!loopbackPeer(request.remoteAddress)) {
+		return { kind: "error", status: 403, message: "ralph: loopback peers only" };
+	}
+	const body = await request.json(BODY_MAX_BYTES);
+	if (typeof body !== "object" || body === null || Array.isArray(body)) {
+		return { kind: "error", status: 400, message: "ralph: the body is one JSON object" };
+	}
+	const { repo, prompt, session, runId, inPlace } = body as Record<string, unknown>;
+	if (typeof repo !== "string" || !repo.startsWith("/")) {
+		return { kind: "error", status: 400, message: "ralph: repo is a full path" };
+	}
+	if (typeof prompt !== "string" || prompt.trim() === "") {
+		return { kind: "error", status: 400, message: "ralph: prompt is a non-empty string" };
+	}
+	const badSession = checkValue(SessionId, session);
+	if (typeof session !== "string" || badSession !== undefined) {
+		return { kind: "error", status: 400, message: `ralph: session: ${badSession ?? "a non-empty string"}` };
+	}
+	if (runId !== undefined && (typeof runId !== "string" || !/^[A-Za-z0-9._-]{1,80}$/.test(runId))) {
+		return { kind: "error", status: 400, message: "ralph: runId is letters, digits, dot, dash, underscore" };
+	}
+	const prepared = prepareRun({
+		repo,
+		prompt,
+		session,
+		...(runId === undefined ? {} : { runId: runId as string }),
+		...(inPlace === true ? { inPlace: true } : {}),
+	});
+	if (!prepared.ok) return { kind: "json", status: 409, value: { ok: false, error: prepared.error } };
+	return {
+		kind: "json",
+		value: {
+			ok: true,
+			runId: prepared.runId,
+			branch: prepared.branch,
+			worktree: prepared.worktree,
+			ralphYml: prepared.ralphYml,
+			command: ["ralph", "run", "-c", prepared.ralphYml],
+		},
+	};
+}
+
 export default defineFacet((host) => {
 	// The factory overlay's state: a folder, and what its `.ralph` files say now. Nothing here writes to ralph's files.
+	serveFactoryRead(host);
 	thingServer(host, RalphFactoryKind, {
 		values: [FolderValue, ProjectionValue],
 		implement: ({ thing, self }) => {
@@ -271,6 +441,11 @@ export default defineFacet((host) => {
 		self.contribute(Http, {
 			routes: {
 				[`POST ${TURN_PATH}`]: { public: true as const, handler: (request, ctx) => turn(server, request, ctx) },
+				[`POST ${REPORT_PATH}`]: {
+					public: true as const,
+					handler: (request, ctx) => report(server, request, ctx),
+				},
+				[`POST ${RUN_PATH}`]: { public: true as const, handler: (request) => run(request) },
 			},
 		});
 	});

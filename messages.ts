@@ -6,6 +6,10 @@ export const messages = ralphPlugin.messages({
 	en: {
 		kindTitle: "Ralph factory",
 		view: "Factory",
+		sideView: "Ralph factory",
+		loading: "Reading the folder…",
+		noAccess: "No access to this session",
+		noFolder: "This session works nowhere: no folder to read.",
 		tickRead: "Read",
 		tickWatch: "Watch",
 		status: "Status",
@@ -43,6 +47,10 @@ export const messages = ralphPlugin.messages({
 	de: {
 		kindTitle: "Ralph-Fabrik",
 		view: "Fabrik",
+		sideView: "Ralph-Fabrik",
+		loading: "Ordner wird gelesen…",
+		noAccess: "Kein Zugriff auf diese Sitzung",
+		noFolder: "Diese Sitzung arbeitet nirgendwo: kein Ordner zu lesen.",
 		tickRead: "Lesen",
 		tickWatch: "Beobachten",
 		status: "Status",

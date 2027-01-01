@@ -1,6 +1,7 @@
 // The turn route: the checks it applies to a body and a peer, and one real turn — the route called over HTTP on the
 // test server's port, a session's worker answering with the scripted model's text.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -14,7 +15,7 @@ import {
 	testHarness,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { loopbackPeer, parseTurn, TURN_PATH } from "../server.ts";
+import { loopbackPeer, parseTurn, RUN_PATH, TURN_PATH } from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -117,6 +118,36 @@ it("refuses a body that is no turn, and a session the server does not have", asy
 	assert.equal(bad.status, 400);
 	const missing = await post({ session: "0193a5b0-0000-7000-8000-000000000001", text: "hello" });
 	assert.equal(missing.status, 404, JSON.stringify(missing.json));
+});
+
+it("prepares a worktree run over the route, and refuses a bad body", async () => {
+	const repo = fs.mkdtempSync(path.join(tmpdir(), "ralph-route-run-"));
+	try {
+		const git = (...args: string[]) =>
+			execFileSync("git", ["-C", repo, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+		git("init", "-q", "-b", "main", ".");
+		fs.writeFileSync(path.join(repo, "AGENTS.md"), "# AGENTS\n");
+		git("add", "-A");
+		git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+		const response = await fetch(`http://127.0.0.1:${t.port}${RUN_PATH}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ repo, prompt: "do it", session: "0193a5b0-0000-7000-8000-000000000001" }),
+		});
+		const body = (await response.json()) as Record<string, unknown>;
+		assert.equal(response.status, 200, JSON.stringify(body));
+		assert.equal(body.ok, true);
+		assert.match(String(body.branch), /^ralph\//);
+		assert.ok(fs.existsSync(String(body.ralphYml)));
+		const bad = await fetch(`http://127.0.0.1:${t.port}${RUN_PATH}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ repo: "relative", prompt: "x", session: "s" }),
+		});
+		assert.equal(bad.status, 400);
+	} finally {
+		fs.rmSync(repo, { recursive: true, force: true });
+	}
 });
 
 it("refuses a session whose work ended", async () => {

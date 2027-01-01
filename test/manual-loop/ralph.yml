@@ -1,0 +1,11 @@
+cli:
+  backend: "custom"
+  command: "/home/mobrienv/Projects/pi-roam-ralph/bin/ralph-pi-roam-turn"
+  prompt_mode: "stdin"
+  args: ["--session", "01a2d1d1-4176-703e-b43d-69c88eef7509", "--fresh"]
+
+event_loop:
+  prompt_file: "PROMPT.md"
+  completion_promise: "LOOP_COMPLETE"
+  max_iterations: 2
+  max_runtime_seconds: 600

@@ -13,10 +13,12 @@ import {
 	oneOf,
 	opt,
 	participant,
+	Server,
 	Session,
 	SessionId,
 	str,
 	viewer,
+	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
@@ -151,14 +153,33 @@ export const RalphFactoryKind = ralphPlugin.thing("factory", {
 export type FactoryThingId = string;
 
 /**
+ * A folder's loop, read for a session's side view: the same projection the factory thing carries (`FactoryProjection`,
+ * read by `readFactory` in `state.ts`), keyed by the session and the folder its conversation works in, so a session
+ * shows its folder's loop without a factory thing made for that folder. The projection is read once while followed and
+ * again at `refresh`; nothing here starts, stops or edits a loop. Served on the server, admitted to a person let in
+ * on the session (and the server); the read itself is the server's own filesystem, as the factory thing's is.
+ */
+export const FactoryRead = ralphPlugin.remote("factory-read", {
+	version: 1,
+	params: { session: SessionId, folder: FactoryFolder },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { projection: whileFollowed(FactoryProjection) },
+	methods: {
+		/** Reads the folder's `.ralph` files again into the projection. */
+		refresh: method(obj({})),
+	},
+});
+
+/**
  * One iteration's start: the plugin's own entry kind, written as the conversation's new head (`head: "self"`), so the
  * model's context begins there — a context reset in the session's own transcript, drawn by this plugin's renderer as
- * "Iteration N". A `pi.reset` entry would do the same to the model, but the transcript draws every reset with its own
- * fixed words ("New context"), with the note only behind the marker; this kind is the plugin's to draw.
+ * "Iteration N (hat)". A `pi.reset` entry would do the same to the model, but the transcript draws every reset with its
+ * own fixed words ("New context"), with the note only behind the marker; this kind is the plugin's to draw.
  */
-export const RalphIteration = ralphPlugin.entry<{ iteration: number }>("iteration");
+export const RalphIteration = ralphPlugin.entry<{ iteration: number; hat?: string }>("iteration");
 
-export type RalphIterationData = { readonly iteration: number };
+export type RalphIterationData = { readonly iteration: number; readonly hat?: string };
 
 /**
  * The bridge's own remote on a session's worker: a context reset, so one ralph iteration starts from an empty model
@@ -174,11 +195,16 @@ export const RalphReset = ralphPlugin.remote("reset", {
 	methods: {
 		/**
 		 * Starts a new context in `conversation` (the session's main one when left out): one entry of this plugin's
-		 * `iteration` kind, carrying `iteration`, as the conversation's new head. No summary; nothing before it in the
-		 * model's context. `iteration` left out: the session's next, counted off the markers it already has.
+		 * `iteration` kind, carrying `iteration` and the `hat` working it, as the conversation's new head. No summary;
+		 * nothing before it in the model's context. `iteration` left out: the session's next, counted off the markers it
+		 * already has.
 		 */
 		reset: method(
-			obj({ conversation: opt(ConversationKey), iteration: opt(int({ min: 1, max: 1_000_000 })) }),
+			obj({
+				conversation: opt(ConversationKey),
+				iteration: opt(int({ min: 1, max: 1_000_000 })),
+				hat: opt(str({ min: 1, max: 120 })),
+			}),
 			nul(),
 		),
 	},

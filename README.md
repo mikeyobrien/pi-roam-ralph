@@ -47,6 +47,40 @@ The server reads `<folder>/.ralph`: `current-loop-id`, `current-events`, `events
 `history.jsonl`, `api/loop-state.json`; `Read again` reads the folder once more. Nothing in the plugin writes to ralph's
 state, starts or stops a loop.
 
+The same overlay is a **session side view** (`mobrienv.ralph.factory`, a `SessionParts` side entry): open it from the
+"+" menu beside a session's transcript and it shows the loop state of the folder the session's conversation works in
+(`useConversationLocation`), read through the `FactoryRead` remote — no factory thing needs to be made for the folder.
+A session with no folder, no `.ralph` or no current loop shows that in place. The read is the server's own filesystem,
+as the thing's is: a conversation working on another machine is not read there yet.
+
+## Worktree per run (the coordinator)
+
+Every factory run — the first included — gets a fresh git worktree and its own branch, so no run happens in the repo root
+and ralph never makes a second worktree of its own:
+
+```sh
+# the coordinator prepares it (the route is loopback-only, like /turn)
+curl -sS -X POST http://127.0.0.1:8799/x/mobrienv.ralph/run -H 'content-type: application/json' -d '{
+  "repo": "/path/to/repo", "session": "<Pi Roam session id>", "prompt": "add days to durations.py"
+}'
+# → { ok: true, runId, branch: "ralph/<runId>", worktree: "<repo>/.worktrees/<runId>", ralphYml, command }
+# then run the factory there:
+ralph run -c <worktree>/ralph.yml     # cwd: <worktree>
+```
+
+What it writes: `<worktree>/ralph.yml` (the `factory:` sugar, `cli.backend: custom`, `cli.prompt_mode: stdin`,
+`cli.args: ["--session", "<session>"]`) and `<worktree>/PROMPT.md`. The repo's own tracked files are never touched; an
+existing `local.sh`, logs, run-state and uncommitted files are left as they are.
+
+Refusals (409): a folder with a live `.ralph/loop.lock` (a ralph loop is running there), a folder under `.worktrees`
+(nested worktrees), a worktree name already taken. `inPlace: true` is the explicit opt-out and runs in the repo itself
+(its `ralph.yml` is written only when the repo has none).
+
+**Merge/discard policy.** A run leaves its branch `ralph/<runId>` and its worktree in place. Nothing merges, pushes or
+deletes automatically: decide with `ralph loops merge <runId>` (or `git merge ralph/<runId>`) to keep the work, or
+`ralph loops discard <runId>` (or `git worktree remove <worktree>` and `git branch -D ralph/<runId>`) to drop it.
+Pushing a per-run branch is never automatic.
+
 ## Limits
 
 - `SessionControl.answer` carries no token counts or cost: ralph's custom backend is text output, so ralph's own
@@ -65,5 +99,6 @@ npm run check
 npm test
 ```
 
-`npm test` covers the route (its checks and its refusals), the factory kind and the projection's read of ralph's files;
-`npm run test:page` draws the overlay in a page of a real browser over the committed fixture loop (`test/fixture-loop`).
+`npm test` covers the route (its checks and its refusals), the factory kind, the `FactoryRead` remote and the
+projection's read of ralph's files; `npm run test:page` draws the overlay in a page of a real browser over the
+committed fixture loop (`test/fixture-loop`), and the session side view's registration and empty states.

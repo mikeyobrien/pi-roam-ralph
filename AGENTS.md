@@ -30,9 +30,15 @@ npm test
   ralph iteration into one Pi Roam agent turn.
 - Changing `server.ts` needs `pi-roam apply` (a folder source is watched; edits are pending until applied).
 
-- `contract.ts` (the factory kind and its projection), `state.ts` (the read of `<folder>/.ralph`, read-only),
-  `web.tsx` (the overlay), `messages.ts` (its words, en and de), `test/state.test.ts` (the read),
-  `test/factory-kind.test.ts` (the kind) and `test/factory-view.test.tsx` (the page).
+- `contract.ts` (the factory kind, its projection and the `FactoryRead` remote for the side view), `state.ts` (the read
+  of `<folder>/.ralph`, read-only), `web.tsx` (the thing's view and the side entry's registration), `factory-body.tsx`
+  (the overlay drawing, shared), `factory-pane.tsx` (the session side view, on `useConversationLocation`),
+  `contract.web.ts` (its `SessionParts` token) and `factory-route.ts` (its address piece), `messages.ts` (its words, en
+  and de), `test/state.test.ts` (the read), `test/factory-kind.test.ts` (the kind), `test/factory-read.test.ts` (the
+  remote) and `test/factory-view.test.tsx` / `test/factory-pane.test.tsx` (the pages).
+
+- `runs.ts` (the worktree-per-run coordinator: `checkStartable`, `prepareRun`, `ralphYmlFor`, `newRunId`),
+  `test/runs.test.ts`.
 
 ## Pitfalls
 
@@ -49,3 +55,6 @@ npm test
   `Session({session})` route reaches (the test server starts its own worker process, which answers an empty
   conversation). So the suite covers the peer check, the body check and the two refusals; the turn itself is proven
   against a running Pi (a session thing, a model, a bounded `ralph run`).
+- A remote with no ticks exposes its methods on `held.plain`, not `held.can` (the factory thing's `watch` tick is
+  what puts `refresh` on `can`). `FactoryRead` is tickless: its admission is the session's `SessionAccess` answer,
+  checked in `admitFactoryRead`.

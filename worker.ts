@@ -54,16 +54,23 @@ export function serveRalphReset(host: FacetHost<PiRoamPrincipal>): void {
 				return found;
 			};
 			return {
-				reset: async ({ conversation, iteration }, ctx) => {
+				reset: async ({ conversation, iteration, hat }, ctx) => {
 					const opened = await open(ctx);
 					const key = await keyOf(conversation, ctx);
 					const found = await conversationOf(opened, key, ctx);
 					// The iteration this starts: the caller's number, else this session's next, counted off its own markers.
 					const counted = iteration ?? (await iterations(found, ctx)) + 1;
 					// The plugin's own entry kind with `head: "self"`: the conversation's new head, so the model's context
-					// begins here, and the transcript draws it as "Iteration N" (this plugin's renderer).
+					// begins here, and the transcript draws it as "Iteration N (hat)" (this plugin's renderer).
 					await found.submit(
-						{ type: "write", entry: { kind: RalphIteration.kind, data: { iteration: counted }, head: "self" } },
+						{
+							type: "write",
+							entry: {
+								kind: RalphIteration.kind,
+								data: hat === undefined ? { iteration: counted } : { iteration: counted, hat },
+								head: "self",
+							},
+						},
 						ctx,
 					);
 					return null;

@@ -23,12 +23,38 @@ import urllib.error
 import urllib.request
 
 TURN_PATH = "/x/mobrienv.ralph/turn"
+REPORT_PATH = "/x/mobrienv.ralph/report"
 HEARTBEAT_SECONDS = 10.0
 
 
 def heartbeat(stop: threading.Event, started: float) -> None:
     while not stop.wait(HEARTBEAT_SECONDS):
         print(f"ralph-pi-roam-turn: waiting for the agent ({time.time() - started:.0f}s)", file=sys.stderr, flush=True)
+
+
+def tell_launcher(url: str, launcher: str, promise: str) -> None:
+    """Tells the session that started the loop that it completed, so it writes the report summary."""
+    body = json.dumps(
+        {
+            "session": launcher,
+            "text": (
+                "The ralph loop you started has completed (its answer carried the completion promise "
+                f"{promise}). Write a short report summary of what the loop did: what changed, how it was "
+                "verified, and anything left open. Do not start another loop."
+            ),
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        url.rstrip("/") + REPORT_PATH,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            response.read()
+    except Exception as error:  # noqa: BLE001 - the loop's own result stands even when the report fails
+        print(f"ralph-pi-roam-turn: could not tell the launcher: {error}", file=sys.stderr)
 
 
 def main() -> int:
@@ -47,6 +73,16 @@ def main() -> int:
         type=int,
         default=None,
         help="this iteration's number: the reset's note reads 'iteration N' (left out, the session counts its own resets)",
+    )
+    parser.add_argument(
+        "--launcher",
+        default=os.environ.get("RALPH_PI_ROAM_LAUNCHER"),
+        help="the session that started this loop: told to write the report when the loop completes",
+    )
+    parser.add_argument(
+        "--promise",
+        default=os.environ.get("RALPH_PI_ROAM_PROMISE", "LOOP_COMPLETE"),
+        help="the loop's completion promise: its answer ends the loop",
     )
     args = parser.parse_args()
 
@@ -93,6 +129,8 @@ def main() -> int:
     if not answer.endswith("\n"):
         sys.stdout.write("\n")
     sys.stdout.flush()
+    if args.launcher and args.promise and args.promise in answer:
+        tell_launcher(args.url, args.launcher, args.promise)
     return 0
 
 
