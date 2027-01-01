@@ -29,3 +29,15 @@ npm test
 - Ralph stays the orchestrator: nothing of its loop, hats, events or presets lives here. The wrapper only turns one
   ralph iteration into one Pi Roam agent turn.
 - Changing `server.ts` needs `pi-roam apply` (a folder source is watched; edits are pending until applied).
+
+## Pitfalls
+
+- `pi-roam plugin check` needs Node 26.15.1 or newer; this machine's `/usr/bin/node` is older, so put Pi Roam's own node
+  on PATH for `npm run check`:
+  `/home/mobrienv/.local/share/pi/install/node/node-v26.15.1-esbuild-0.28.2-linux-arm64-atomic-8af50749802af8f85daf9e88/bin`.
+- Chord's build refuses an import of `@earendil-works/pi-roam/v1/sessions` when the app's `pi-roam` lies inside the
+  plugin's own `node_modules` (a test's app), so the tests copy the plugin to a temp folder without `node_modules`.
+- `testHarness` is worker-side: the session's worker it links in-process is not the worker the server's
+  `Session({session})` route reaches (the test server starts its own worker process, which answers an empty
+  conversation). So the suite covers the peer check, the body check and the two refusals; the turn itself is proven
+  against a running Pi (a session thing, a model, a bounded `ralph run`).
