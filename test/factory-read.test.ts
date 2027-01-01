@@ -76,6 +76,26 @@ it("says not ready for a folder with no .ralph, and reads a loop after refresh",
 	}, context);
 });
 
+it("carries the folder's runs, read again at refresh", async () => {
+	const history = `${JSON.stringify({ ts: "2027-01-01T06:29:05.000Z", type: { kind: "loop_started", prompt: "First" } })}\n${JSON.stringify({ ts: "2027-01-01T06:30:10.000Z", type: { kind: "loop_completed", reason: "completion_promise" } })}\n`;
+	fs.mkdirSync(path.join(folder, ".ralph"), { recursive: true });
+	fs.writeFileSync(path.join(folder, ".ralph", "history.jsonl"), history);
+	await t.host.root(async (root) => {
+		const read = await root.get(FactoryRead, { session: SESSION, folder });
+		const runs = await until(read.runs, (value) => value.length === 1, within("the runs", context));
+		assert.equal(runs[0]?.status, "completed");
+		assert.equal(runs[0]?.prompt, "First");
+		assert.equal(runs[0]?.durationMs, 65_000);
+		fs.appendFileSync(
+			path.join(folder, ".ralph", "history.jsonl"),
+			`${JSON.stringify({ ts: "2027-01-01T07:00:00.000Z", type: { kind: "loop_started", prompt: "Second" } })}\n`,
+		);
+		await read.refresh({}, context);
+		const after = await until(read.runs, (value) => value.length === 2, within("the refreshed runs", context));
+		assert.equal(after[0]?.prompt, "Second", "newest first");
+	}, context);
+});
+
 it("says so for a folder that is not there", async () => {
 	const missing = path.join(folder, "no-such-folder");
 	await t.host.root(async (root) => {

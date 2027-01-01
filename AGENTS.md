@@ -39,6 +39,13 @@ npm test
 
 - `runs.ts` (the worktree-per-run coordinator: `checkStartable`, `prepareRun`, `ralphYmlFor`, `newRunId`),
   `test/runs.test.ts`.
+- `run-history.ts` (the side view's run list: `readFolderRuns` over `.ralph/history.jsonl`, `readRepoRuns` over a
+  repository and its `.worktrees/*`, `readAllRuns` picking the scope; branch-only runs for removed worktrees),
+  `test/run-history.test.ts`. `FactoryRead` carries it as its `runs` state, read on the same `refresh` as the
+  projection; the thing view does not show it.
+- `registry.ts` (the durable run registry: a Chord table + `RunRegistry` local store; `POST /x/mobrienv.ralph/run`
+  records a run `prepared`, `FactoryRead` backfills discovered runs and merges the registry's rows in; `mergeRuns`,
+  `recordFromPrepared`, `recordFromDiscovered` are pure), `test/registry.test.ts` and `test/registry-store.test.ts`.
 
 ## Pitfalls
 
@@ -58,3 +65,8 @@ npm test
 - A remote with no ticks exposes its methods on `held.plain`, not `held.can` (the factory thing's `watch` tick is
   what puts `refresh` on `can`). `FactoryRead` is tickless: its admission is the session's `SessionAccess` answer,
   checked in `admitFactoryRead`.
+- Run history comes from `.ralph/history.jsonl` alone: `loops.json` is active-only (deregistered on completion) and
+  `api/loop-state.json` is current-loop only. A removed worktree leaves only its branch `ralph/<runId>`; report it
+  `unknown`/`worktreeRemoved`, never a recovered history. The durable registry is the only write this plugin makes
+  besides preparing a run; a table column takes only its type, bounds live in the method schema. `tx.update` may not
+  name the key column: patch with `toPatch`, never `toColumns`.

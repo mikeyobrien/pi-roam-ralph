@@ -10,6 +10,7 @@
 // code starts a session's work), authored by this plugin, and the answer is the newest final answer of the conversation
 // it went to.
 
+import * as fs from "node:fs";
 import {
 	type Admit,
 	allow,
@@ -44,6 +45,16 @@ import {
 	RalphReset,
 } from "./contract.ts";
 import { ralphPlugin } from "./plugin.ts";
+import {
+	inScope,
+	mergeRuns,
+	RunRegistry,
+	recordFromDiscovered,
+	recordFromPrepared,
+	repoOf,
+	serveRunRegistry,
+} from "./registry.ts";
+import { readAllRuns } from "./run-history.ts";
 import { prepareRun } from "./runs.ts";
 import { emptyProjection, readFactory } from "./state.ts";
 
@@ -333,11 +344,33 @@ export function serveFactoryRead(host: FacetHost<PiRoamPrincipal>): void {
 		({ folder }, _principal, _admitted, self) => {
 			// A read asked again: `refresh` moves the counter, so the followed projection is read anew.
 			const asked = self.writable(0);
+			const registry = self.get(RunRegistry, {});
 			return {
 				projection: self.follow(asked, async (_asked, _observer, _ctx) => ({
 					value: readFactory(folder),
 					detach: () => {},
 				})),
+				// The run history rides the same read: `.ralph` history discovered now, completed by the plugin's
+				// durable registry for runs whose `.ralph` is gone; discovered runs are backfilled into the registry
+				// (the plugin's own store only) so they survive the folder's history being deleted.
+				runs: self.follow(asked, async (_asked, _observer, ctx) => {
+					const discovered = readAllRuns(folder);
+					const recorded = await registry.all({}, ctx).catch(() => []);
+					const value = mergeRuns(
+						recorded.filter((row) => inScope(row, folder)),
+						discovered,
+						{ worktreeExists: (worktree) => fs.existsSync(worktree) },
+					);
+					try {
+						await registry.upsertMany(
+							{ records: discovered.map((run) => recordFromDiscovered(run, repoOf(folder))) },
+							ctx,
+						);
+					} catch {
+						// A failed backfill keeps the read: the registry grows on the next one.
+					}
+					return { value, detach: () => {} };
+				}),
 				refresh: async () => {
 					asked.set(asked.value + 1);
 					return null;
@@ -371,7 +404,7 @@ const admitFactoryRead: Admit<typeof FactoryRead, PiRoamPrincipal> = ({ session 
  * names, and PROMPT.md — or refuses with why (400 for a body that is no request, 403 for a peer that is no loopback, 409
  * for a folder that cannot take a run: a live loop, a path under `.worktrees`, a name already taken).
  */
-async function run(request: HttpRequest): Promise<HttpResponse> {
+async function run(request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
 	if (!loopbackPeer(request.remoteAddress)) {
 		return { kind: "error", status: 403, message: "ralph: loopback peers only" };
 	}
@@ -401,6 +434,13 @@ async function run(request: HttpRequest): Promise<HttpResponse> {
 		...(inPlace === true ? { inPlace: true } : {}),
 	});
 	if (!prepared.ok) return { kind: "json", status: 409, value: { ok: false, error: prepared.error } };
+	// Recorded `prepared` before ralph starts, so the run survives its worktree, session and `.ralph`; a failed
+	// recording keeps the prepare: the worktree is already made.
+	try {
+		await (await ctx.get(RunRegistry, {})).upsertMany({ records: [recordFromPrepared(prepared, prompt)] }, ctx);
+	} catch {
+		// The registry grows on the next read's backfill.
+	}
 	return {
 		kind: "json",
 		value: {
@@ -416,6 +456,7 @@ async function run(request: HttpRequest): Promise<HttpResponse> {
 
 export default defineFacet((host) => {
 	// The factory overlay's state: a folder, and what its `.ralph` files say now. Nothing here writes to ralph's files.
+	serveRunRegistry(host);
 	serveFactoryRead(host);
 	thingServer(host, RalphFactoryKind, {
 		values: [FolderValue, ProjectionValue],
@@ -445,7 +486,7 @@ export default defineFacet((host) => {
 					public: true as const,
 					handler: (request, ctx) => report(server, request, ctx),
 				},
-				[`POST ${RUN_PATH}`]: { public: true as const, handler: (request) => run(request) },
+				[`POST ${RUN_PATH}`]: { public: true as const, handler: (request, ctx) => run(request, ctx) },
 			},
 		});
 	});

@@ -53,6 +53,20 @@ The same overlay is a **session side view** (`mobrienv.ralph.factory`, a `Sessio
 A session with no folder, no `.ralph` or no current loop shows that in place. The read is the server's own filesystem,
 as the thing's is: a conversation working on another machine is not read there yet.
 
+Under the current-loop details, the side view lists **all runs**: every run in the folder's `.ralph/history.jsonl`
+(newest first, with worktree, branch, session, status, start, duration and iteration), and, for a repository, the
+runs of every `.worktrees/<runId>` beside the repository's own. A run whose worktree was removed is listed from its
+branch alone, marked worktree-removed with status unknown — its `.ralph` went with the worktree, so nothing more is
+recoverable. `.ralph/loops.json` is not used: it holds only loops running now. `Read again` re-reads the history
+as well as the current loop.
+
+Those runs are also kept in the plugin's own **durable run registry** (`registry.ts`): every `POST /x/mobrienv.ralph/run`
+records its run as `prepared` before ralph starts, and every side-view read backfills what `.ralph` history shows into
+it. The registry is the plugin's own store, so a run survives its worktree being removed, its session being archived,
+and its `.ralph` history being deleted; a run that only the registry knows is shown with what was recorded, a
+`prepared`/`running` one with a removed worktree as unknown. Writes go only to the registry — ralph's files are never
+written by this plugin.
+
 ## Worktree per run (the coordinator)
 
 Every factory run — the first included — gets a fresh git worktree and its own branch, so no run happens in the repo root
@@ -99,6 +113,8 @@ npm run check
 npm test
 ```
 
-`npm test` covers the route (its checks and its refusals), the factory kind, the `FactoryRead` remote and the
-projection's read of ralph's files; `npm run test:page` draws the overlay in a page of a real browser over the
-committed fixture loop (`test/fixture-loop`), and the session side view's registration and empty states.
+`npm test` covers the route (its checks and its refusals), the factory kind, the `FactoryRead` remote, the run
+history read (`run-history.ts`), the durable run registry (`registry.ts`: recorded runs, backfill, survival across
+worktree/session/`.ralph` deletion) and the projection's read of ralph's files; `npm run test:page` draws the overlay
+in a page of a real browser over the committed fixture loop (`test/fixture-loop`), and the session side view's
+registration, empty states and runs list.

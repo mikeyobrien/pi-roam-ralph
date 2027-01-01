@@ -11,9 +11,9 @@ import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { SessionParts } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
-import type { FactoryProjection } from "../contract.ts";
+import type { FactoryProjection, FactoryRunRow } from "../contract.ts";
 import { FactoryProjectionBody } from "../factory-body.tsx";
-import { FactoryPane } from "../factory-pane.tsx";
+import { FactoryPane, FactoryRuns } from "../factory-pane.tsx";
 
 /** A session that has no agent thing: its conversation location is unavailable, not a folder. */
 const NO_AGENT_SESSION = "0193a5b0-0000-7000-8000-0000000000f2" as SessionId;
@@ -92,6 +92,67 @@ it("draws a finished loop through the shared projection body", async () => {
 	assert.match(document.querySelector("[data-ralph-chain]")?.textContent ?? "", /LOOP_COMPLETE ✓/);
 	assert.equal(document.querySelector("[data-ralph-gate]")?.getAttribute("data-ralph-gate-value"), "passed");
 	assert.match(document.querySelector("[data-ralph-summaries]")?.textContent ?? "", /#1 custom/);
+});
+
+const RUNS: FactoryRunRow[] = [
+	{
+		worktree: "/repo/.worktrees/ralph-20270101-090000",
+		branch: "ralph/ralph-20270101-090000",
+		session: "session-two",
+		status: "running",
+		startedAt: Date.parse("2027-01-01T09:00:00.000Z"),
+		durationMs: 300_000,
+		iteration: 1,
+		current: true,
+		worktreeRemoved: false,
+		prompt: "Worktree run",
+	},
+	{
+		worktree: "/repo/.worktrees/ralph-20270101-080000",
+		branch: "ralph/ralph-20270101-080000",
+		status: "unknown",
+		startedAt: Date.parse("2027-01-01T08:00:00.000Z"),
+		current: false,
+		worktreeRemoved: true,
+	},
+	{
+		worktree: "/repo",
+		status: "completed",
+		startedAt: Date.parse("2027-01-01T05:00:00.000Z"),
+		endedAt: Date.parse("2027-01-01T05:05:00.000Z"),
+		durationMs: 300_000,
+		iteration: 2,
+		current: false,
+		worktreeRemoved: false,
+		prompt: "In place",
+	},
+];
+
+it("lists every run, marking the current one and a removed worktree", async () => {
+	const page = await componentPage({ as: "participant" });
+	page.render(<FactoryRuns runs={RUNS} />);
+	await page.loaded();
+	await waitFor(() => assert.ok(document.querySelector("[data-ralph-runs]")));
+	const rows = [...document.querySelectorAll("[data-ralph-run]")];
+	assert.equal(rows.length, 3, "all runs, not only the current loop");
+	assert.equal(rows[0]?.getAttribute("data-ralph-run-current"), "true");
+	assert.equal(rows[0]?.getAttribute("data-ralph-run-status"), "running");
+	assert.match(rows[0]?.textContent ?? "", /current/);
+	assert.match(rows[0]?.textContent ?? "", /ralph\/ralph-20270101-090000/);
+	assert.match(rows[0]?.textContent ?? "", /session-two/);
+	assert.equal(rows[1]?.getAttribute("data-ralph-run-status"), "unknown");
+	assert.match(rows[1]?.textContent ?? "", /worktree removed/);
+	assert.equal(rows[2]?.getAttribute("data-ralph-run-status"), "completed");
+	assert.match(rows[2]?.textContent ?? "", /In place/);
+});
+
+it("says when no runs are recorded", async () => {
+	const page = await componentPage({ as: "participant" });
+	page.render(<FactoryRuns runs={[]} />);
+	await page.loaded();
+	await waitFor(() => assert.ok(document.querySelector("[data-ralph-runs-none]")));
+	assert.match(document.querySelector("[data-ralph-runs-none]")?.textContent ?? "", /No runs recorded/);
+	assert.equal(document.querySelector("[data-ralph-run]"), null);
 });
 
 it("says nothing is there through the shared projection body", async () => {

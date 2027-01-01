@@ -116,6 +116,49 @@ export type FactoryProjection = {
 	updatedAt: number;
 };
 
+/** How a run ended, or where it stands: `prepared` for a run recorded at `POST /x/mobrienv.ralph/run` before ralph
+ * starts, `unknown` for a run with no terminal record and no live lock. */
+export const RunStatus = oneOf("idle", "running", "completed", "cancelled", "failed", "unknown", "prepared");
+export type RunStatus = "idle" | "running" | "completed" | "cancelled" | "failed" | "unknown" | "prepared";
+
+/**
+ * One run of a factory, as `run-history.ts` reads it from a folder's `.ralph/history.jsonl` (enriched from its
+ * `events-*.jsonl`), or, when the worktree is gone, from the branch name alone. `worktree` is the folder the run ran
+ * in (the repository itself for an in-place run); `current` marks the run the folder's `current-loop-id` names.
+ */
+export const FactoryRunRow = obj({
+	/** The run's loop id, when its events file names it; left out for a run recovered from a branch name alone. */
+	loopId: opt(str({ max: 120 })),
+	worktree: FactoryFolder,
+	branch: opt(str({ max: 120 })),
+	/** The Pi Roam session the worktree's `ralph.yml` wired in, when one is readable. */
+	session: opt(str({ max: 120 })),
+	status: RunStatus,
+	startedAt: int({ min: 0 }),
+	endedAt: opt(int({ min: 0 })),
+	durationMs: opt(int({ min: 0 })),
+	iteration: opt(int({ min: 0 })),
+	current: bool(),
+	/** The worktree is gone: only the branch name survived, so the status is `unknown` by construction. */
+	worktreeRemoved: bool(),
+	/** The run's prompt, first line, cut to what the pane shows. */
+	prompt: opt(str({ max: 400 })),
+});
+export type FactoryRunRow = {
+	loopId?: string;
+	worktree: string;
+	branch?: string;
+	session?: string;
+	status: RunStatus;
+	startedAt: number;
+	endedAt?: number;
+	durationMs?: number;
+	iteration?: number;
+	current: boolean;
+	worktreeRemoved: boolean;
+	prompt?: string;
+};
+
 /** A factory's overlay view (`mobrienv.ralph.factory`). */
 export const FactoryView = ralphPlugin.view("factory");
 
@@ -164,9 +207,13 @@ export const FactoryRead = ralphPlugin.remote("factory-read", {
 	params: { session: SessionId, folder: FactoryFolder },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { projection: whileFollowed(FactoryProjection) },
+	state: {
+		projection: whileFollowed(FactoryProjection),
+		/** Every run recorded for the folder (and, for a repository, its `.worktrees/*`), newest first. */
+		runs: whileFollowed(arr(FactoryRunRow, { max: 50 })),
+	},
 	methods: {
-		/** Reads the folder's `.ralph` files again into the projection. */
+		/** Reads the folder's `.ralph` files again into the projection and the runs. */
 		refresh: method(obj({})),
 	},
 });

@@ -4,7 +4,7 @@
 
 import { Button, Card, Stack, Text } from "@earendil-works/elanor-react";
 import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
-import type { FactoryProjection, FactoryStatus, GateState } from "./contract.ts";
+import type { FactoryProjection, GateState, RunStatus } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** How long a span of milliseconds reads: `1m 3s`, `12s`, `0s`. */
@@ -17,10 +17,17 @@ export function elapsedText(ms: number | undefined): string {
 }
 
 /** The status keys the page shows. */
-type StatusKey = "statusIdle" | "statusRunning" | "statusCompleted" | "statusCancelled" | "statusFailed";
+export type StatusKey =
+	| "statusIdle"
+	| "statusRunning"
+	| "statusCompleted"
+	| "statusCancelled"
+	| "statusFailed"
+	| "statusUnknown"
+	| "statusPrepared";
 
 /** A status as the words the page shows. */
-function statusWord(status: FactoryStatus, t: (key: StatusKey) => string): string {
+export function statusWord(status: RunStatus, t: (key: StatusKey) => string): string {
 	switch (status) {
 		case "running":
 			return t("statusRunning");
@@ -30,6 +37,10 @@ function statusWord(status: FactoryStatus, t: (key: StatusKey) => string): strin
 			return t("statusCancelled");
 		case "failed":
 			return t("statusFailed");
+		case "unknown":
+			return t("statusUnknown");
+		case "prepared":
+			return t("statusPrepared");
 		default:
 			return t("statusIdle");
 	}
